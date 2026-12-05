@@ -1,4 +1,13 @@
 # OVR Tracker Smoothing
+<div align="center">
+    <img src="Screenshot1.png" width="500px">
+</div>
+
+⚠️Disclaimer⚠️: This app was created with the help of Claude. 
+If you don't like vibe coded programs, don't use it. Please report any bugs you find, and feel free to suggest new features.
+<br/>
+<br/>
+<br/>
 
 OVR Tracker Smoothing is a Windows app and SteamVR driver. It smooths tracking for each VR device, such as controllers and trackers. It is for VR users who want less jitter in their tracked devices.
 
