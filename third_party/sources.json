@@ -1,0 +1,80 @@
+[
+  {
+    "repository": "ValveSoftware/openvr",
+    "path": "headers/openvr_driver.h",
+    "dest": "third_party/openvr/openvr_driver.h",
+    "gitBlobSha": "fcd675583622df0ea1a54d4f88c2b34c195c199b"
+  },
+  {
+    "repository": "ValveSoftware/openvr",
+    "path": "LICENSE",
+    "dest": "third_party/openvr/LICENSE",
+    "gitBlobSha": "ee83337d7fcb726d14cc10f7dd2fda6799d8a135"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "include/MinHook.h",
+    "dest": "third_party/minhook/include/MinHook.h",
+    "gitBlobSha": "ae393508b8852dad600c22ebdfddd54ec133ace4"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/buffer.c",
+    "dest": "third_party/minhook/src/buffer.c",
+    "gitBlobSha": "d2850bfc482c326399784ea24d27957514326f49"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/buffer.h",
+    "dest": "third_party/minhook/src/buffer.h",
+    "gitBlobSha": "204d551bffb7f11760bc1e474aa835e55f4cbb00"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/hook.c",
+    "dest": "third_party/minhook/src/hook.c",
+    "gitBlobSha": "06f56961f75c2680e779de4d2ff0a45a21cd9c24"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/trampoline.c",
+    "dest": "third_party/minhook/src/trampoline.c",
+    "gitBlobSha": "cf8ce058b709547dadce7aa2f38ca9ba03595bfb"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/trampoline.h",
+    "dest": "third_party/minhook/src/trampoline.h",
+    "gitBlobSha": "f7efb36081e52aaed2040930e105bfbf1996c82a"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/hde/hde64.c",
+    "dest": "third_party/minhook/src/hde/hde64.c",
+    "gitBlobSha": "cd7992f2f5ddd9cdd82cd116ae928e80f6399ee9"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/hde/hde64.h",
+    "dest": "third_party/minhook/src/hde/hde64.h",
+    "gitBlobSha": "e7666853f1bdfc24c04d5eb06054b45a42f6cf54"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/hde/pstdint.h",
+    "dest": "third_party/minhook/src/hde/pstdint.h",
+    "gitBlobSha": "84d82a012311a72f5dfb1fc88554f7820fbdf216"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "src/hde/table64.h",
+    "dest": "third_party/minhook/src/hde/table64.h",
+    "gitBlobSha": "4ce61a3164f74bc9a257fdc67b4c4cc709fa3cde"
+  },
+  {
+    "repository": "TsudaKageyu/minhook",
+    "path": "LICENSE.txt",
+    "dest": "third_party/minhook/LICENSE.txt",
+    "gitBlobSha": "74dea27229c05b53b095aa22b9ee7ee9f549e414"
+  }
+]

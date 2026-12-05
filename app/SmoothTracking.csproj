@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework><UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><Nullable>enable</Nullable><ImplicitUsings>disable</ImplicitUsings><AssemblyName>OVR Tracker Smoothing</AssemblyName><RootNamespace>SmoothTracking</RootNamespace><Product>OVR Tracker Smoothing</Product><Title>OVR Tracker Smoothing</Title><AssemblyTitle>OVR Tracker Smoothing</AssemblyTitle><Description>Per-device SteamVR tracking smoothing</Description><Version>1.0.0</Version><PathMap>$(MSBuildProjectDirectory)=.</PathMap><ApplicationIcon>SmoothTracking.ico</ApplicationIcon><ApplicationManifest>app.manifest</ApplicationManifest></PropertyGroup>
+ <!-- Publish goes to <root>\app; the launcher exe is re-created in <root> pointing at app\<name>.dll and the copy inside app\ is removed. -->
+ <Target Name="MoveLauncherToRoot" AfterTargets="Publish" DependsOnTargets="_GetAppHostPaths">
+  <PropertyGroup><LauncherPath>$([System.IO.Path]::GetFullPath('$(PublishDir)..'))\$(AssemblyName).exe</LauncherPath></PropertyGroup>
+  <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(LauncherPath)" AppBinaryName="app\$(AssemblyName).dll" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')" WindowsGraphicalUserInterface="true" Retries="$(CopyRetryCount)" RetryDelayMilliseconds="$(CopyRetryDelayMilliseconds)" />
+  <Delete Files="$(PublishDir)$(AssemblyName).exe" />
+ </Target>
+</Project>

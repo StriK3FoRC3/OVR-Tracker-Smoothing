@@ -1,0 +1,1 @@
+<Window x:Class="SmoothTracking.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="OVR Tracker Smoothing" Background="#111111" WindowStartupLocation="CenterScreen" ResizeMode="CanMinimize" FontFamily="Segoe UI"><Viewbox x:Name="DesktopSurface" Stretch="Uniform"/></Window>
