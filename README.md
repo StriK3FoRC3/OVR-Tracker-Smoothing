@@ -1,2 +1,54 @@
-# OVR-Tracker-Smoothing
-a simple way of fixing shaky trackers and controllers
+# OVR Tracker Smoothing
+
+OVR Tracker Smoothing is a Windows app and SteamVR driver. It smooths tracking for each VR device, such as controllers and trackers. It is for VR users who want less jitter in their tracked devices.
+
+## Features
+
+- **Per-device smoothing**: set smoothing values for each device or device category.
+- **Split values**: use separate settings for position and rotation.
+- **Adaptive smoothing**: less lag when a device moves fast. On by default.
+- **Named profiles**: copy, rename, import, export, and switch between settings.
+- **Disable devices**: leave a device unsmoothed while you adjust the others.
+- **Shake highlight**: shake a controller or tracker to find it in the list.
+- **SteamVR dashboard**: change settings from inside VR with a controller.
+- **Live edits**: changes apply right away. Profile autosave is optional.
+- **Accent color**: pick your own color for the desktop app and VR.
+- **Tray and startup**: start minimized, or open in the tray with SteamVR.
+- **Crash logs**: session and crash logs are saved automatically.
+- **Portable folder**: move or rename the folder. The driver registers again on the next start.
+
+## Requirements
+
+- Windows 64-bit.
+- A current version of SteamVR.
+- No .NET install needed. The .NET 10 runtime is bundled.
+
+## Install
+
+1. Download `OVR Tracker Smoothing-v1.0.0-win64.zip` from the Releases page.
+2. Unzip the whole folder. Keep the folder together.
+3. Start `OVR Tracker Smoothing.exe`.
+4. The app sets up the SteamVR driver on first start. Restart SteamVR if it was running.
+5. Open **Devices**. Connected devices are found automatically.
+
+To remove it: open **Settings**, choose **Remove integration**, then restart SteamVR.
+
+## Good to know
+
+- Use only one smoothing tool on the same devices.
+- It may not work together with every other tool that changes poses, such as Space Calibrator, Virtual Desktop, or Steam Link.
+- This is an independent project, not a modification of Yuumu's OVR-SmoothTracking.
+
+## Build from source
+
+Needs Visual Studio 2022 (Desktop development with C++ and Windows SDK), CMake 3.24+, and the .NET 10 SDK.
+
+```powershell
+./build.ps1
+```
+
+The runnable program ends up in the `build` folder.
+
+## License
+
+MIT. This project includes OpenVR (BSD 3-clause) and MinHook (BSD 2-clause). Their licenses are in `third_party`.

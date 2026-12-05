@@ -1,0 +1,136 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+namespace SmoothTracking;
+public partial class DashboardView:UserControl,INotifyPropertyChanged {
+ public const int TextureWidth=1100,TextureHeight=760;
+ public MainWindow Host {get;}
+ readonly List<DeviceRow> observed=new();
+ ButtonBase? hover,pressed;
+ string? pendingDeleteProfile;
+ public string DeleteProfileMessage=>"Delete “"+pendingDeleteProfile+"”? This cannot be undone.";
+ bool disposed;
+ public event Action? Invalidated;
+ public event PropertyChangedEventHandler? PropertyChanged;
+ public static readonly DependencyProperty PointerOverProperty=DependencyProperty.RegisterAttached("PointerOver",typeof(bool),typeof(DashboardView),new PropertyMetadata(false));
+ public static readonly DependencyProperty ButtonRadiusProperty=DependencyProperty.RegisterAttached("ButtonRadius",typeof(CornerRadius),typeof(DashboardView),new PropertyMetadata(new CornerRadius(9)));
+ public static CornerRadius GetButtonRadius(DependencyObject o)=>(CornerRadius)o.GetValue(ButtonRadiusProperty);
+ public static void SetButtonRadius(DependencyObject o,CornerRadius value)=>o.SetValue(ButtonRadiusProperty,value);
+ public static bool GetPointerOver(DependencyObject o)=>(bool)o.GetValue(PointerOverProperty);
+ public static void SetPointerOver(DependencyObject o,bool value)=>o.SetValue(PointerOverProperty,value);
+ public DeviceRow? SelectedDevice=>Host.SelectedRow;
+ public bool HasDevice=>SelectedDevice?.CanEdit==true;
+ public string ScopeHint=>SelectedDevice==null?"Connect devices in SteamVR.":SelectedDevice.IsCategory?"Changes apply to included devices. Disabled devices keep their own values.":SelectedDevice.Enabled?"Editing only this device.":"Smoothing is off for this device. Category edits exclude it.";
+ public string StepLabel=>$"Button step: {Host.AdjustmentStep:G} ms · 0 disables smoothing";
+ public DashboardView(MainWindow host){Host=host;InitializeComponent();DataContext=this;AccentPicker.SetColor(Host.AccentColor);AccentPicker.ColorChanged+=color=>Host.AccentColor=color;Host.PropertyChanged+=HostChanged;Host.Categories.CollectionChanged+=RowsChanged;Host.Devices.CollectionChanged+=RowsChanged;ObserveRows();Refresh();}
+ void HostChanged(object? sender,PropertyChangedEventArgs e)=>Refresh();
+ void RowsChanged(object? sender,System.Collections.Specialized.NotifyCollectionChangedEventArgs e){ObserveRows();Refresh();}
+ void ObserveRows(){foreach(var row in observed)row.PropertyChanged-=RowChanged;observed.Clear();observed.AddRange(Host.Categories.Concat(Host.Devices).Distinct());foreach(var row in observed)row.PropertyChanged+=RowChanged;}
+ void RowChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(DeviceRow.HighlightAmount)){Invalidated?.Invoke();return;}Refresh();}
+ void Refresh(){
+  foreach(var name in new[]{nameof(SelectedDevice),nameof(HasDevice),nameof(ScopeHint),nameof(StepLabel)})PropertyChanged?.Invoke(this,new(name));
+  AccentPicker.SetColor(Host.AccentColor);
+  GlobalButton.Content=Host.Enabled?"Smoothing enabled":"Smoothing disabled";SetSelectedOutline(GlobalButton,Host.Enabled);
+  RefreshNavigationOutlines();
+  foreach(Button button in StepButtons.Children)
+   SetSelectedOutline(button,double.Parse((string)button.Tag,CultureInfo.InvariantCulture)==Host.AdjustmentStep);
+  SetToggleLabel(HeadsetToggle,"Headset smoothing",Host.AllowHeadsetSmoothing);
+  SetToggleLabel(HandToggle,"Hand smoothing",Host.AllowHandSmoothing);
+  SetToggleLabel(AutoSaveProfilesToggle,"Auto save profiles",Host.AutoSaveProfiles);
+  SetToggleLabel(AutostartToggle,"Start with SteamVR",Host.StartWithSteamVr);
+  SensitivityValue.Text=$"{Host.AdaptiveSensitivity}%";
+  SensitivityDown.IsEnabled=Host.AdaptiveSensitivity>10;
+  SensitivityUp.IsEnabled=Host.AdaptiveSensitivity<200;
+  SetToggleLabel(CloseToTrayToggle,"Close to tray",Host.CloseToTray);
+  SetToggleLabel(StartMinimizedToggle,"Start minimized",Host.StartMinimized);
+  Invalidated?.Invoke();
+ }
+ sealed record ToggleLabel(string Label,bool IsOn) {
+  public string State=>IsOn?"On":"Off";
+ }
+ static void SetToggleLabel(Button button,string label,bool isOn){
+  if(button.Content is ToggleLabel existing&&existing.IsOn==isOn)return;
+  var content=new ToggleLabel(label,isOn);
+  button.Content=content;
+  System.Windows.Automation.AutomationProperties.SetName(button,$"{label}: {content.State}");
+ }
+ static Brush Brush(string color)=>(Brush)new BrushConverter().ConvertFromString(color)!;
+ void SelectSidebar(object sender,RoutedEventArgs e){if(((Button)sender).DataContext is DeviceRow row)Host.SelectedRow=row;ShowPage("devices");}
+ void ExpandCategory(object sender,RoutedEventArgs e){if(((Button)sender).DataContext is DeviceRow row)row.IsExpanded=!row.IsExpanded;}
+ void ToggleIndividualDevice(object sender,RoutedEventArgs e){if(SelectedDevice is {IsCategory:false} row)row.Enabled=!row.Enabled;}
+ void ToggleChannels(object sender,RoutedEventArgs e){if(SelectedDevice!=null)SelectedDevice.SeparateChannels=!SelectedDevice.SeparateChannels;}
+ void ToggleGlobal(object sender,RoutedEventArgs e)=>Host.Enabled=!Host.Enabled;
+ void PositionDown(object sender,RoutedEventArgs e)=>SelectedDevice?.Adjust(false,-Host.AdjustmentStep);
+ void PositionUp(object sender,RoutedEventArgs e)=>SelectedDevice?.Adjust(false,Host.AdjustmentStep);
+ void RotationDown(object sender,RoutedEventArgs e)=>SelectedDevice?.Adjust(true,-Host.AdjustmentStep);
+ void RotationUp(object sender,RoutedEventArgs e)=>SelectedDevice?.Adjust(true,Host.AdjustmentStep);
+ void Preset(object sender,RoutedEventArgs e){var parts=((string)((Button)sender).Tag).Split(':');if(SelectedDevice==null)return;if(parts[0]=="p")SelectedDevice.PositionText=parts[1];else SelectedDevice.RotationText=parts[1];}
+ void Step(object sender,RoutedEventArgs e)=>Host.AdjustmentStep=double.Parse((string)((Button)sender).Tag,CultureInfo.InvariantCulture);
+ void CycleProfile(int delta){if(Host.ProfileNames.Count==0)return;int i=Host.ProfileNames.IndexOf(Host.SelectedProfile);Host.SelectedProfile=Host.ProfileNames[(i+delta+Host.ProfileNames.Count)%Host.ProfileNames.Count];}
+ void PreviousProfile(object s,RoutedEventArgs e)=>CycleProfile(-1);
+ void NextProfile(object s,RoutedEventArgs e)=>CycleProfile(1);
+ void CopyProfile(object s,RoutedEventArgs e)=>Host.DuplicateProfileForVr();
+ void RenameProfile(object s,RoutedEventArgs e)=>Host.RenameCurrentProfile();
+ void ToggleAccentPicker(object s,RoutedEventArgs e){AccentPicker.CancelPointer();AccentPickerPanel.Visibility=AccentPickerPanel.Visibility==Visibility.Visible?Visibility.Collapsed:Visibility.Visible;AccentPickerButton.Content=AccentPickerPanel.Visibility==Visibility.Visible?"Close color picker":"Change accent color";Invalidated?.Invoke();}
+ static void SetSelectedOutline(Button button,bool selected){
+  button.BorderBrush=selected?AccentTheme.Brush:Brushes.Transparent;
+  button.BorderThickness=new Thickness(selected?2:0);
+ }
+ void RefreshNavigationOutlines(){
+  SetSelectedOutline(DevicesTab,ControlsPage.Visibility==Visibility.Visible);
+  SetSelectedOutline(ProfilesTab,ProfilesPage.Visibility==Visibility.Visible);
+  SetSelectedOutline(SettingsTab,SettingsPage.Visibility==Visibility.Visible);
+ }
+ void ShowPage(string page){AccentPicker.CancelPointer();AccentPickerPanel.Visibility=Visibility.Collapsed;AccentPickerButton.Content="Change accent color";ControlsPage.Visibility=page=="devices"?Visibility.Visible:Visibility.Collapsed;SettingsPage.Visibility=page=="settings"?Visibility.Visible:Visibility.Collapsed;ProfilesPage.Visibility=page=="profiles"?Visibility.Visible:Visibility.Collapsed;RefreshNavigationOutlines();Invalidated?.Invoke();}
+ void ShowControls(object s,RoutedEventArgs e)=>ShowPage("devices");
+ void ShowSettings(object s,RoutedEventArgs e)=>ShowPage("settings");
+ void ShowProfiles(object s,RoutedEventArgs e)=>ShowPage("profiles");
+ void SaveProfile(object s,RoutedEventArgs e)=>Host.SaveCurrentProfile();
+ void CreateNewProfile(object s,RoutedEventArgs e)=>Host.CreateNewProfile();
+ void ToggleAutoSaveProfiles(object s,RoutedEventArgs e)=>Host.AutoSaveProfiles=!Host.AutoSaveProfiles;
+ void ToggleHeadset(object s,RoutedEventArgs e)=>Host.AllowHeadsetSmoothing=!Host.AllowHeadsetSmoothing;
+ void ToggleHands(object s,RoutedEventArgs e)=>Host.AllowHandSmoothing=!Host.AllowHandSmoothing;
+ void ToggleAutostart(object s,RoutedEventArgs e)=>Host.StartWithSteamVr=!Host.StartWithSteamVr;
+ void SetSensitivity(object sender,RoutedEventArgs e)=>Host.AdaptiveSensitivity=(byte)Math.Clamp(Host.AdaptiveSensitivity+int.Parse((string)((Button)sender).Tag,CultureInfo.InvariantCulture),10,200);
+ void ToggleCloseToTray(object s,RoutedEventArgs e)=>Host.CloseToTray=!Host.CloseToTray;
+ void ToggleStartMinimized(object s,RoutedEventArgs e)=>Host.StartMinimized=!Host.StartMinimized;
+ void InstallIntegration(object s,RoutedEventArgs e)=>Host.Install(s,e);
+ void RemoveIntegration(object s,RoutedEventArgs e)=>Host.Uninstall(s,e);
+ void OpenDashboard(object s,RoutedEventArgs e)=>Host.OpenDashboard();
+ void OpenCrashLogs(object s,RoutedEventArgs e)=>Host.OpenLogs();
+ void DeleteProfile(object s,RoutedEventArgs e){if(Host.ProfileNames.Count<=1){Host.Footer.Text="Keep at least one profile.";return;}pendingDeleteProfile=Host.SelectedProfile;PropertyChanged?.Invoke(this,new(nameof(DeleteProfileMessage)));DeleteConfirmation.Visibility=Visibility.Visible;CancelDeleteProfileButton.Focus();Invalidated?.Invoke();}
+ void CancelProfileDeletion(object s,RoutedEventArgs e){pendingDeleteProfile=null;DeleteConfirmation.Visibility=Visibility.Collapsed;Invalidated?.Invoke();}
+ void ConfirmProfileDeletion(object s,RoutedEventArgs e){string? name=pendingDeleteProfile;CancelProfileDeletion(s,e);if(name!=null)Host.DeleteProfileNamed(name);}
+ void ViewKeyDown(object s,System.Windows.Input.KeyEventArgs e){if(DeleteConfirmation.Visibility==Visibility.Visible&&e.Key==System.Windows.Input.Key.Escape){CancelProfileDeletion(s,e);e.Handled=true;}}
+ void ImportProfile(object s,RoutedEventArgs e)=>Host.ImportProfile(s,e);
+ void ExportProfile(object s,RoutedEventArgs e)=>Host.ExportProfile(s,e);
+ public void Pointer(float x,float y,uint kind,uint button=1){
+  if(!float.IsFinite(x)||!float.IsFinite(y))return;
+  var point=new Point(Math.Clamp(x,0,TextureWidth-1),Math.Clamp(y,0,TextureHeight-1));
+  Canvas.SetLeft(RayCursor,point.X-10);Canvas.SetTop(RayCursor,point.Y-10);RayCursor.Visibility=Visibility.Visible;
+  if(AccentPicker.IsDragging){AccentPicker.VrPointer(TranslatePoint(point,AccentPicker),kind,button);Invalidated?.Invoke();return;}
+  DependencyObject? hit=null;VisualTreeHelper.HitTest(this,element=>element is UIElement ui&&(!ui.IsHitTestVisible||ui.Visibility!=Visibility.Visible)?HitTestFilterBehavior.ContinueSkipSelfAndChildren:HitTestFilterBehavior.Continue,result=>{hit=result.VisualHit;return HitTestResultBehavior.Stop;},new PointHitTestParameters(point));
+  while(hit!=null&&hit is not ButtonBase&&hit is not AccentColorPicker)hit=hit is Visual?VisualTreeHelper.GetParent(hit):LogicalTreeHelper.GetParent(hit);
+  if(hit is AccentColorPicker picker){picker.VrPointer(TranslatePoint(point,picker),kind,button);Invalidated?.Invoke();return;}
+  var target=hit as ButtonBase;if(hover!=target){if(hover!=null)SetPointerOver(hover,false);hover=target;if(hover!=null)SetPointerOver(hover,true);}
+  if(kind==301&&(button&1)!=0)pressed=target;
+  if(kind==302&&(button&1)!=0){
+   var click=pressed;pressed=null;
+   if(click!=null&&click==target&&click.IsEnabled){
+    // Raising Click directly skips the native ToggleButton state change.
+    if(click is ToggleButton toggle)toggle.SetCurrentValue(ToggleButton.IsCheckedProperty,toggle.IsChecked!=true);
+    click.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+   }
+  }
+  Invalidated?.Invoke();
+ }
+ public void Scroll(float delta){if(DeleteConfirmation.Visibility==Visibility.Visible||!float.IsFinite(delta))return;if(SettingsPage.Visibility!=Visibility.Visible)SidebarScroll.ScrollToVerticalOffset(SidebarScroll.VerticalOffset-delta*90);Invalidated?.Invoke();}
+ public void CancelPointer(){AccentPicker.CancelPointer();pressed=null;if(hover!=null)SetPointerOver(hover,false);hover=null;RayCursor.Visibility=Visibility.Collapsed;Invalidated?.Invoke();}
+ public void Dispose(){if(disposed)return;disposed=true;Host.PropertyChanged-=HostChanged;Host.Categories.CollectionChanged-=RowsChanged;Host.Devices.CollectionChanged-=RowsChanged;foreach(var row in observed)row.PropertyChanged-=RowChanged;observed.Clear();}
+}
