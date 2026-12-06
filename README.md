@@ -1,6 +1,6 @@
 # OVR Tracker Smoothing
 <div align="center">
-    <img src="screenshot1.png‎" width="500px">
+    <img src="screenshot01.png" width="500px">
 </div>
 
 ⚠️Disclaimer⚠️: This app was created with the help of Claude. 
