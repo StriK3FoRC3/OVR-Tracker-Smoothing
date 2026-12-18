@@ -19,22 +19,21 @@ public static class DriverClient {
  static Protocol protocol=Protocol.Percentage;
  static DateTime retryExtended;
  public static bool SensitivityAvailable=>protocol==Protocol.Percentage;
+ internal static void ResetProtocol(){protocol=Protocol.Percentage;retryExtended=default;}
+ // The pipe closed before the reply's first field (the Magic) arrived: what an older driver does with a request it does not know. A reply cut off later was understood and must not be re-sent at a lower level.
+ sealed class DriverClosedException:IOException{public DriverClosedException(Exception inner):base("The driver closed the connection without replying",inner){}}
  public static async Task<DriverStatus> ExchangeAsync(bool? enabled=null,bool startup=false,List<DeviceSetting>? settings=null,bool adaptiveSmoothing=true,byte adaptiveSensitivity=100){
   if(DateTime.UtcNow>=retryExtended)protocol=Protocol.Percentage;
+  // A closed pipe only means "older driver" once a lower level actually works; otherwise the level from before this call is restored.
+  var entry=protocol;var pipeName=PipeNameOverride??("SmoothTracking-v1-"+UserSid);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(2));
   while(true){
-   try{return await ExchangeCore(enabled,startup,settings,adaptiveSmoothing,adaptiveSensitivity,protocol);}
-   catch(EndOfStreamException)when(protocol>Protocol.Legacy){
-    protocol--;
-    retryExtended=DateTime.UtcNow.AddSeconds(5);
-   }
+   try{var status=await ExchangeCore(enabled,startup,settings,adaptiveSmoothing,adaptiveSensitivity,protocol,pipeName,timeout.Token);if(protocol<entry)retryExtended=DateTime.UtcNow.AddSeconds(5);return status;}
+   catch(DriverClosedException)when(protocol>Protocol.Legacy){protocol--;}
+   catch{protocol=entry;throw;}
   }
  }
- static async Task<DriverStatus> ExchangeCore(bool? enabled,bool startup,List<DeviceSetting>? settings,bool adaptiveSmoothing,byte adaptiveSensitivity,Protocol version){
+ static async Task<DriverStatus> ExchangeCore(bool? enabled,bool startup,List<DeviceSetting>? settings,bool adaptiveSmoothing,byte adaptiveSensitivity,Protocol version,string pipeName,CancellationToken token){
   bool extended=version>=Protocol.Motion;
-  using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(2));
-  using var pipe=new NamedPipeClientStream(".", PipeNameOverride??("SmoothTracking-v1-"+UserSid),
-   PipeDirection.InOut,PipeOptions.Asynchronous);
-  await pipe.ConnectAsync(timeout.Token);
   using var payload=new MemoryStream();
   using(var w=new BinaryWriter(payload,Encoding.UTF8,true)){
    w.Write(Magic);w.Write(1u+2u*(uint)version+(enabled.HasValue?1u:0u));
@@ -49,17 +48,21 @@ public static class DriverClient {
     }
    }
   }
-  await pipe.WriteAsync(payload.ToArray(),timeout.Token);
-  await pipe.FlushAsync(timeout.Token);
-  async Task<byte[]> Bytes(int n){var b=new byte[n];await pipe.ReadExactlyAsync(b,timeout.Token);return b;}
-  async Task<uint> U32()=>BitConverter.ToUInt32(await Bytes(4));
-  async Task<bool> Bool()=>(await Bytes(1))[0]!=0;
-  async Task<string> Text(){uint n=await U32();if(n>4096)throw new InvalidDataException("Driver text exceeds protocol limit");return Encoding.UTF8.GetString(await Bytes((int)n));}
-  if(await U32()!=Magic)throw new InvalidDataException("Unsupported driver response");
-  bool hooked=await Bool(),active=await Bool();uint count=await U32();
+  using var pipe=new NamedPipeClientStream(".",pipeName,
+   PipeDirection.InOut,PipeOptions.Asynchronous);
+  await pipe.ConnectAsync(token).ConfigureAwait(false);
+  await pipe.WriteAsync(payload.ToArray(),token).ConfigureAwait(false);
+  await pipe.FlushAsync(token).ConfigureAwait(false);
+  var reader=new BufferedStream(pipe,8192); // not disposed on purpose: its Dispose flushes, and on a closed pipe that throws IOException over the EndOfStreamException the caller relies on
+  async Task<byte[]> Bytes(int n){var b=new byte[n];await reader.ReadExactlyAsync(b,token).ConfigureAwait(false);return b;}
+  async Task<uint> U32()=>BitConverter.ToUInt32(await Bytes(4).ConfigureAwait(false));
+  async Task<bool> Bool()=>(await Bytes(1).ConfigureAwait(false))[0]!=0;
+  async Task<string> Text(){uint n=await U32().ConfigureAwait(false);if(n>4096)throw new InvalidDataException("Driver text exceeds protocol limit");return Encoding.UTF8.GetString(await Bytes((int)n).ConfigureAwait(false));}
+  uint magic;try{magic=await U32().ConfigureAwait(false);}catch(EndOfStreamException e){throw new DriverClosedException(e);}if(magic!=Magic)throw new InvalidDataException("Unsupported driver response");
+  bool hooked=await Bool().ConfigureAwait(false),active=await Bool().ConfigureAwait(false);uint count=await U32().ConfigureAwait(false);
   if(count>64)throw new InvalidDataException("Too many devices");
   var devices=new List<LiveDevice>();
-  for(uint i=0;i<count;i++){var serial=await Text();var name=await Text();int kind=unchecked((int)await U32());bool connected=await Bool(),valid=await Bool();ulong samples=BitConverter.ToUInt64(await Bytes(8));bool hand=extended&&await Bool(),shake=extended&&await Bool();devices.Add(new(serial,name,kind,connected,valid,samples,hand,shake));}
+  for(uint i=0;i<count;i++){var serial=await Text().ConfigureAwait(false);var name=await Text().ConfigureAwait(false);int kind=unchecked((int)await U32().ConfigureAwait(false));bool connected=await Bool().ConfigureAwait(false),valid=await Bool().ConfigureAwait(false);ulong samples=BitConverter.ToUInt64(await Bytes(8).ConfigureAwait(false));bool hand=extended&&await Bool().ConfigureAwait(false),shake=extended&&await Bool().ConfigureAwait(false);devices.Add(new(serial,name,kind,connected,valid,samples,hand,shake));}
   return new(hooked,active,devices);
  }
  static void WriteText(BinaryWriter w,string value){var b=Encoding.UTF8.GetBytes(value);w.Write((uint)b.Length);w.Write(b);}

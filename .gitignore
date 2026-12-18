@@ -1,0 +1,7 @@
+build/
+build-*/
+**/bin/
+**/obj/
+.vs/
+*.log
+OVR Tracker Smoothing-*.zip

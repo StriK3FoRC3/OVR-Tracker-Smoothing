@@ -23,7 +23,7 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
  ProfileWorkspace workspace=null!;
  readonly HashSet<string> connectedDevices=new();
  bool driverOnline;
- Profile Current=>preferences.Profiles.First(p=>p.Name==preferences.ActiveProfile);
+ internal Profile Current=>preferences.Profiles.First(p=>p.Name==preferences.ActiveProfile);
  public ObservableCollection<DeviceRow> Devices {get;}=new();
  public ObservableCollection<DeviceRow> Categories {get;}=new();
  public ObservableCollection<string> ProfileNames {get;}=new();
@@ -38,14 +38,16 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
  readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(100)};
  readonly DispatcherTimer windowSaveTimer=new(){Interval=TimeSpan.FromMilliseconds(350)};
  readonly DispatcherTimer themeSaveTimer=new(){Interval=TimeSpan.FromMilliseconds(250)};
- public string AccentColor {get=>preferences.AccentColor;set{if(!AccentTheme.TryNormalize(value,out var hex)||hex==preferences.AccentColor)return;preferences.AccentColor=hex;AccentTheme.Apply(hex);Icon=AccentTheme.CreateWindowIcon();Notify();if(ready){themeSaveTimer.Stop();themeSaveTimer.Start();}}}
+ public string AccentColor {get=>preferences.AccentColor;set{if(!AccentTheme.TryNormalize(value,out var hex)||hex==preferences.AccentColor)return;preferences.AccentColor=hex;ApplyAccent();}}
+ public string Accent2Color {get=>preferences.Accent2Color;set{if(!AccentTheme.TryNormalize(value,out var hex)||hex==preferences.Accent2Color)return;preferences.Accent2Color=hex;ApplyAccent();}}
+ void ApplyAccent([System.Runtime.CompilerServices.CallerMemberName]string? name=null){AccentTheme.Apply(preferences.AccentColor,preferences.Accent2Color);Icon=AccentTheme.CreateWindowIcon();Notify(name);if(ready){themeSaveTimer.Stop();themeSaveTimer.Start();}}
  public void OpenLogs(){try{System.IO.Directory.CreateDirectory(CrashDiagnostics.Folder);Process.Start(new ProcessStartInfo(CrashDiagnostics.Folder){UseShellExecute=true});}catch(Exception ex){Storage.Log(ex);}}
  readonly DispatcherTimer saveTimer=new(){Interval=TimeSpan.FromMilliseconds(300)};
  readonly DispatcherTimer animationTimer=new(){Interval=TimeSpan.FromMilliseconds(10)};
  readonly Dictionary<string,DateTime> motionUntil=new();
  DeviceRow? selectedRow;
  public DeviceRow? SelectedRow {get=>selectedRow;set{if(selectedRow==value)return;if(selectedRow!=null)selectedRow.IsSelected=false;selectedRow=value;if(value!=null)value.IsSelected=true;Notify();}}
- bool enabled,ready,busy,pending,demo,autostartBusy,shuttingDown;
+ bool enabled,ready,busy,pending,demo,autostartBusy,shuttingDown,driverLost;
  int revision;
  string lastConnectionStatus="";
  public bool Enabled {get=>enabled;set{if(enabled==value)return;enabled=value;preferences.SmoothingEnabled=value;Notify();Changed();FlushSettings();}}
@@ -116,7 +118,11 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
   Width=Math.Min(DefaultClientWidth+frameWidth,area.Width);Height=Math.Min(DefaultClientHeight+frameHeight,area.Height);
   if(WindowStartupLocation==WindowStartupLocation.CenterScreen){Left=area.Left+(area.Width-Width)/2;Top=area.Top+(area.Height-Height)/2;}
  }
- public MainWindow(){InitializeComponent();MinWidth=Preferences.MinWindowWidth;MinHeight=Preferences.MinWindowHeight;DataContext=this;SourceInitialized+=(_,__)=>{FitDefaultClientSize();if(PresentationSource.FromVisual(this) is HwndSource source&&source.CompositionTarget!=null){source.CompositionTarget.RenderMode=RenderMode.SoftwareOnly;CrashDiagnostics.Log("Desktop WPF surface: SoftwareOnly; rendering tier="+(System.Windows.Media.RenderCapability.Tier>>16));}int dark=1;DwmSetWindowAttribute(new WindowInteropHelper(this).Handle,20,ref dark,4);};SizeChanged+=(_,__)=>RememberWindowSize();StateChanged+=(_,__)=>{FitDefaultClientSize();RememberWindowSize();};LocationChanged+=(_,__)=>RememberWindowSize();Closing+=OnDesktopClosing;}
+ public MainWindow(){InitializeComponent();MinWidth=Preferences.MinWindowWidth;MinHeight=Preferences.MinWindowHeight;DataContext=this;SourceInitialized+=(_,__)=>{FitDefaultClientSize();if(PresentationSource.FromVisual(this) is HwndSource source&&source.CompositionTarget!=null){source.CompositionTarget.RenderMode=RenderMode.SoftwareOnly;CrashDiagnostics.Log("Desktop WPF surface: SoftwareOnly; rendering tier="+(System.Windows.Media.RenderCapability.Tier>>16));}int dark=1;DwmSetWindowAttribute(new WindowInteropHelper(this).Handle,20,ref dark,4);};SizeChanged+=(_,__)=>RememberWindowSize();StateChanged+=(_,__)=>{FitDefaultClientSize();RememberWindowSize();UpdatePollRate();};IsVisibleChanged+=(_,__)=>UpdatePollRate();LocationChanged+=(_,__)=>RememberWindowSize();Closing+=OnDesktopClosing;}
+ bool dashboardVisible;
+ public void SetDashboardVisible(bool visible){dashboardVisible=visible;UpdatePollRate();}
+ bool ShowingLive=>dashboardVisible||(IsVisible&&WindowState!=WindowState.Minimized);
+ void UpdatePollRate(){if(demo||!ready)return;var wanted=TimeSpan.FromMilliseconds(ShowingLive?100:1000);if(timer.Interval==wanted)return;timer.Interval=wanted;if(ShowingLive)_ = Poll();}
  public void Initialize(bool useDemo){
   demo=useDemo;
   if(demo)preferences=new(){ActiveProfile="Preview",Profiles=new(){new Profile{Name="Preview",Devices=new(){
@@ -132,7 +138,7 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
   windowSaveTimer.Tick+=(_,__)=>{windowSaveTimer.Stop();FlushSettings();};
   workspace=new ProfileWorkspace(preferences);
   if(demo)foreach(var device in Current.Devices)connectedDevices.Add(device.Serial);
-  AccentTheme.Apply(preferences.AccentColor);Icon=AccentTheme.CreateWindowIcon();
+  AccentTheme.Apply(preferences.AccentColor,preferences.Accent2Color);Icon=AccentTheme.CreateWindowIcon();
   themeSaveTimer.Tick+=(_,__)=>{themeSaveTimer.Stop();FlushSettings();};
   enabled=preferences.SmoothingEnabled;foreach(var p in preferences.Profiles)ProfileNames.Add(p.Name);RebuildRows();
   IntegrationLabel.Text=preferences.IntegrationInstalled?"Driver registered.":"Install the SteamVR driver to get started.";
@@ -140,7 +146,7 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
   saveTimer.Tick+=(_,__)=>{saveTimer.Stop();FlushSettings();_ = Poll();};timer.Tick+=async(_,__)=>await Poll();
   animationTimer.Tick+=(_,__)=>AdvanceHighlights(DateTime.UtcNow);
   ready=true;
-  if(demo){ConnectionLabel.Text="UI preview";InstallButton.IsEnabled=false;foreach(var row in Devices)row.Status="Tracking";}else{timer.Start();Changed();_ = Poll();}
+  if(demo){ConnectionLabel.Text="UI preview";InstallButton.IsEnabled=false;foreach(var row in Devices)row.Status="Tracking";}else{UpdatePollRate();timer.Start();Changed();_ = Poll();}
   if(Storage.LoadWarning!=null)Footer.Text=Storage.LoadWarning;
  }
  internal void ShowAtStartup(bool background){
@@ -230,18 +236,24 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
   bool hadAdaptiveSupport=DriverClient.SensitivityAvailable;
   try{var status=await DriverClient.ExchangeAsync(applying?enabled:null,enabled,EffectiveSettings(),AdaptiveSmoothing,AdaptiveSensitivity);if(shuttingDown)return;if(applying&&sent==revision)pending=false;
    if(!pending&&enabled!=status.Enabled){enabled=status.Enabled;Notify(nameof(Enabled));}
+   // A restarted driver reloads its saved driver.bin, so live edits that were never saved must be sent again once.
+   bool reconnected=driverLost&&!applying;driverLost=false;
    if(!applying&&!hadAdaptiveSupport&&DriverClient.SensitivityAvailable)Changed();
+   if(reconnected)pending=true; // only schedule the re-send for the next poll: Changed() would also replace the footer text and trigger a save
    ConnectionLabel.Text=status.Hooked?(DriverClient.SensitivityAvailable?"SteamVR connected":"SteamVR connected · restart needed"):"Driver hook unavailable";
-   bool discovered=false;foreach(var live in status.Devices){var setting=Current.Devices.FirstOrDefault(d=>d.Serial==live.Serial);if(setting==null){if(Current.Devices.Count>=256)continue;setting=new(){Serial=live.Serial,Name=Label(live),Kind=live.Kind,HandTracked=live.IsHand,SplitChannels=false};Current.Devices.Add(setting);discovered=true;}
-    if(setting.Kind!=live.Kind||setting.HandTracked!=live.IsHand){setting.Kind=live.Kind;setting.HandTracked=live.IsHand;discovered=true;}if(live.Shaking&&live.Connected&&live.Valid)motionUntil[live.Serial]=DateTime.UtcNow.AddMilliseconds(150);
-   }
+   bool discovered=Discover(status.Devices);
    bool wasOnline=driverOnline;
    driverOnline=status.Hooked;
    bool connectionsChanged=UpdateConnectedDevices(status.Devices);
    if(discovered||connectionsChanged||wasOnline!=driverOnline)RebuildRows();foreach(var row in Devices){var live=status.Devices.FirstOrDefault(d=>d.Serial==row.Serial);row.Status=live==null||!live.Connected?"Disconnected":live.Valid?"Tracking":"Tracking unavailable";}UpdateActivity();if(discovered)Changed();else if(applying&&!pending)Footer.Text=HasUnsavedChanges?"Applied live · unsaved profile changes":"Applied to SteamVR · "+Current.Name;
-  }catch(Exception e)when(e is TimeoutException||e is OperationCanceledException||e is IOException){ConnectionLabel.Text="SteamVR offline";bool wasOnline=driverOnline;driverOnline=false;if(UpdateConnectedDevices(Array.Empty<LiveDevice>())||wasOnline)RebuildRows();}
+  }catch(Exception e)when(e is TimeoutException||e is OperationCanceledException||e is IOException){ConnectionLabel.Text="SteamVR offline";driverLost=true;bool wasOnline=driverOnline;driverOnline=false;if(UpdateConnectedDevices(Array.Empty<LiveDevice>())||wasOnline)RebuildRows();}
   catch(Exception e){Footer.Text=e.Message;Storage.Log(e);}finally{busy=false;if(ConnectionStatus!=lastConnectionStatus){lastConnectionStatus=ConnectionStatus;Notify(nameof(ConnectionStatus));}}
  }
+ internal static bool IsHandDevice(LiveDevice d)=>d.IsHand&&d.Kind!=3;
+ // Returns whether a device was added or its kind changed. Discovery is not a user edit, so the saved baseline follows.
+ internal bool Discover(IReadOnlyList<LiveDevice> devices){bool discovered=false;foreach(var live in devices){if(!DeviceSetting.ValidSerial(live.Serial))continue;var setting=Current.Devices.FirstOrDefault(d=>d.Serial==live.Serial);bool hand=IsHandDevice(live);if(setting==null){if(Current.Devices.Count>=256)continue;setting=new(){Serial=live.Serial,Name=Label(live),Kind=live.Kind,HandTracked=hand,SplitChannels=false};Current.Devices.Add(setting);workspace.Discovered(Current,setting);discovered=true;}
+  if(setting.Kind!=live.Kind||setting.HandTracked!=hand){setting.Kind=live.Kind;setting.HandTracked=hand;workspace.Discovered(Current,setting);discovered=true;}if(live.Shaking&&live.Connected&&live.Valid&&ShowingLive)motionUntil[live.Serial]=DateTime.UtcNow.AddMilliseconds(150);}
+  return discovered;}
  static string Label(LiveDevice d){string kind=d.Kind switch{1=>"Headset",2=>"Controller",3=>"Tracker",4=>"Base station",_=>"Tracked device"};return string.IsNullOrWhiteSpace(d.Name)?kind:d.Name+" · "+kind;}
  async Task ChangeAutostart(bool value){if(autostartBusy)return;autostartBusy=true;try{if(preferences.IntegrationInstalled&&!demo)await Task.Run(()=>Integration.SetAutostart(value));preferences.StartWithSteamVr=value;FlushSettings();}catch(Exception e){Footer.Text=e.Message;Storage.Log(e);}finally{autostartBusy=false;Notify(nameof(StartWithSteamVr));}}
  public void DeleteProfileNamed(string name){
@@ -273,7 +285,7 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
   if(demo)return;InstallButton.IsEnabled=false;
   try{
    preferences.IntegrationDeclined=false;
-   await Integration.RegisterDriver(true);preferences.IntegrationInstalled=true;preferences.IntegrationSetupPending=false;FlushSettings();
+   await Integration.RegisterDriver(true);preferences.RegisteredDriverFolder=Integration.DriverFolder;preferences.IntegrationInstalled=true;preferences.IntegrationSetupPending=false;FlushSettings();
    await Task.Run(()=>Integration.SetAutostart(preferences.StartWithSteamVr));
    preferences.RegisteredManifest=Integration.Manifest;FlushSettings();
    IntegrationLabel.Text="Driver installed. Restart SteamVR to load it.";Footer.Text="Installed · restart SteamVR";
@@ -284,7 +296,7 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
   if(demo)return;
   try{
    preferences.IntegrationDeclined=true;preferences.IntegrationSetupPending=false;
-   await Integration.RegisterDriver(false);
+   await Integration.RegisterDriver(false);preferences.RegisteredDriverFolder=null;
    try{await Task.Run(()=>Integration.SetAutostart(false,true));preferences.RegisteredManifest=null;}catch(Exception ex){Storage.Log(ex);Footer.Text="Driver removed. Startup cleanup: "+ex.Message;}
    preferences.IntegrationInstalled=false;FlushSettings();
    IntegrationLabel.Text="Driver removed. Restart SteamVR to unload it.";
@@ -307,13 +319,14 @@ public partial class MainWindow:Window,INotifyPropertyChanged {
    var plan=Integration.Decide(loadWarning,firstStart,preferences.IntegrationDeclined,preferences.IntegrationSetupPending,preferences.IntegrationInstalled,current);
    if(plan.SetPending){preferences.IntegrationSetupPending=true;FlushSettings();}
    if(!plan.Install)return;
-   var result=await Task.Run(()=>Integration.Repair(registeredManifest,autostart,CrashDiagnostics.Log));
+   string? registeredDriver=preferences.RegisteredDriverFolder;
+   var result=await Task.Run(()=>Integration.Repair(registeredManifest,autostart,CrashDiagnostics.Log,registeredDriver));
    if(preferences.IntegrationDeclined){
     // The user pressed Remove driver while this install was running: their choice wins, undo what Repair just added.
     try{if(result.DriverOk)await Integration.RegisterDriver(false);if(result.ManifestOk)await Task.Run(()=>Integration.SetAutostart(false,true));}catch(Exception ex){Storage.Log(ex);}
-    preferences.IntegrationInstalled=false;preferences.IntegrationSetupPending=false;preferences.RegisteredManifest=null;FlushSettings();return;
+    preferences.IntegrationInstalled=false;preferences.IntegrationSetupPending=false;preferences.RegisteredManifest=null;preferences.RegisteredDriverFolder=null;FlushSettings();return;
    }
-   if(result.DriverOk){preferences.IntegrationInstalled=true;preferences.IntegrationSetupPending=false;}
+   if(result.DriverOk){preferences.RegisteredDriverFolder=Integration.DriverFolder;preferences.IntegrationInstalled=true;preferences.IntegrationSetupPending=false;}
    if(result.ManifestOk)preferences.RegisteredManifest=Integration.Manifest;
    if(result.DriverOk||result.ManifestOk)FlushSettings();
    IntegrationLabel.Text=result.DriverOk&&result.ManifestOk?"Driver registered.":result.DriverOk?"Driver registered. SteamVR app entry will be retried on next start.":"Install the SteamVR driver to get started.";

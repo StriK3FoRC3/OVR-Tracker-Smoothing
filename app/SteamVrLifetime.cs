@@ -6,5 +6,19 @@ namespace SmoothTracking;
 internal sealed class SteamVrLifetime {
  bool observed,closed;
  public bool Observe(bool running,bool quitNotification=false){if(closed)return false;if(running)observed=true;if(quitNotification||(observed&&!running)){closed=true;return true;}return false;}
- public static bool IsRunning(){int session;using(var current=Process.GetCurrentProcess())session=current.SessionId;var processes=Process.GetProcessesByName("vrserver");bool running=false;foreach(var process in processes){try{if(!process.HasExited&&process.SessionId==session)running=true;}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}finally{process.Dispose();}}return running;}
+ static readonly object serverLock=new();
+ static Process? server;
+ static DateTime nextScan;
+ // Returns the vrserver pid of the current Windows session, or 0. Keeps the process object so a running server costs no enumeration.
+ public static int ServerPid(){lock(serverLock){
+  if(server!=null){try{if(!server.HasExited)return server.Id;}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}server.Dispose();server=null;}
+  var now=DateTime.UtcNow;if(now<nextScan)return 0;
+  int session;using(var current=Process.GetCurrentProcess())session=current.SessionId;
+  foreach(var process in Process.GetProcessesByName("vrserver")){try{if(server==null&&!process.HasExited&&process.SessionId==session){server=process;continue;}}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}process.Dispose();}
+  if(server==null){nextScan=now.AddMilliseconds(1000);return 0;}
+  // Hold one handle so Windows cannot hand the pid to another process while it is cached.
+  try{_=server.SafeHandle;}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+  try{return server.Id;}catch(InvalidOperationException){server.Dispose();server=null;return 0;}
+ }}
+ public static bool IsRunning()=>ServerPid()!=0;
 }

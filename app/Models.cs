@@ -29,7 +29,8 @@ public sealed class DeviceSetting {
  public double PositionMs {get;set;}
  public double RotationMs {get;set;}
  public DeviceSetting Copy()=>new(){Serial=Serial,Name=Name,Kind=Kind,HandTracked=HandTracked,SplitChannels=SplitChannels,Enabled=Enabled,PositionMs=PositionMs,RotationMs=RotationMs};
- public bool Valid()=>!string.IsNullOrWhiteSpace(Serial)&&System.Text.Encoding.UTF8.GetByteCount(Serial)<=1024&&
+ public static bool ValidSerial(string? serial)=>!string.IsNullOrWhiteSpace(serial)&&System.Text.Encoding.UTF8.GetByteCount(serial)<=1024;
+ public bool Valid()=>ValidSerial(Serial)&&
   double.IsFinite(PositionMs)&&PositionMs>=0&&double.IsFinite(RotationMs)&&RotationMs>=0;
 }
 public sealed class Profile {
@@ -59,6 +60,8 @@ public sealed class Preferences {
  // Set on the very first start and kept until the driver registration succeeded once, so a failed first install is retried.
  public bool IntegrationSetupPending {get;set;}
  public string? RegisteredManifest {get;set;}
+ // Driver folder this app last registered; lets a later start remove that entry after the folder was moved or renamed.
+ public string? RegisteredDriverFolder {get;set;}
  public bool AllowHeadsetSmoothing {get;set;}
  public bool AllowHandSmoothing {get;set;}
  public bool IndividualControllers {get;set;}
@@ -66,6 +69,9 @@ public sealed class Preferences {
  public bool SeparateChannels {get;set;}
  public double AdjustmentStep {get;set;}=5;
  public string AccentColor {get;set;}=AccentTheme.Default;
+ public string Accent2Color {get;set;}=AccentTheme.Default2;
+ // False in files written before two accent colors existed; Storage.Load migrates them once.
+ public bool AccentColorsMigrated {get;set;}
  public HashSet<string> CollapsedDevices {get;set;}=new();
  public List<Profile> Profiles {get;set;}=new(){new Profile()};
 }
@@ -76,6 +82,8 @@ internal sealed class ProfileWorkspace {
  internal ProfileWorkspace(Preferences preferences){Accept(preferences);}
  internal void Register(Profile profile)=>saved[profile.Name]=profile.Copy(profile.Name);
  internal void Remove(string name)=>saved.Remove(name);
+ // Device discovery is not a user edit: the saved baseline learns the device (with defaults) and its kind so the profile does not turn "unsaved".
+ internal void Discovered(Profile profile,DeviceSetting device){if(!saved.TryGetValue(profile.Name,out var baseline))return;var known=baseline.Devices.Find(d=>d.Serial==device.Serial);if(known==null)baseline.Devices.Add(new(){Serial=device.Serial,Name=device.Name,Kind=device.Kind,HandTracked=device.HandTracked,SplitChannels=false});else{known.Kind=device.Kind;known.HandTracked=device.HandTracked;}}
  // Renames a profile in the drafts and keeps its saved baseline (so saved/unsaved state survives). Returns an error text or null.
  internal string? Rename(Preferences drafts,Profile profile,string requested){
   string name=requested.Trim();
@@ -118,11 +126,15 @@ public static class Storage {
   try{Directory.CreateDirectory(dir);var probe=Path.Combine(dir,".write-test-"+Environment.ProcessId);File.WriteAllText(probe,"");File.Delete(probe);return true;}catch{return false;}
  }
  public static string? LoadWarning;
+ // True when settings.json exists but could not be read: Save then refuses, so the user's good file is never replaced by defaults.
+ public static bool SettingsUnreadable;
  public static readonly JsonSerializerOptions Json=new(){WriteIndented=true};
+ static string ReadSettings(){for(int attempt=1;;attempt++){try{return File.ReadAllText(FilePath);}catch(Exception e)when(attempt<5&&e is (IOException or UnauthorizedAccessException) and not (FileNotFoundException or DirectoryNotFoundException)){System.Threading.Thread.Sleep(100);}}}
  public static Preferences Load(){
+  SettingsUnreadable=false;
   try {
-   if(!File.Exists(FilePath))return new();
-   var p=JsonSerializer.Deserialize<Preferences>(File.ReadAllText(FilePath))??throw new InvalidDataException("Empty settings");
+   if(!File.Exists(FilePath))return new(){AccentColorsMigrated=true};
+   var p=JsonSerializer.Deserialize<Preferences>(ReadSettings())??throw new InvalidDataException("Empty settings");
    if(p.Profiles==null||p.Profiles.Count==0)throw new InvalidDataException("No profiles");
    var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
    foreach(var profile in p.Profiles){
@@ -130,8 +142,16 @@ public static class Storage {
     var serials=new HashSet<string>();
     foreach(var d in profile.Devices)if(d==null||!d.Valid()||!serials.Add(d.Serial))throw new InvalidDataException("Invalid device settings");
    }
-   foreach(var profile in p.Profiles)foreach(var device in profile.Devices)device.SplitChannels??=p.SeparateChannels;
+   foreach(var profile in p.Profiles)foreach(var device in profile.Devices){device.SplitChannels??=p.SeparateChannels;if(device.Kind==3)device.HandTracked=false;}
    p.AccentColor=AccentTheme.TryNormalize(p.AccentColor,out var accent)?accent:AccentTheme.Default;
+   bool hasAccent2=AccentTheme.TryNormalize(p.Accent2Color,out var accent2);
+   if(!p.AccentColorsMigrated){
+    // One-shot: old default pair -> new defaults; old auto Color 2 slot with a custom Color 1 -> the same automatic color as before; anything else is kept.
+    if(p.AccentColor==AccentTheme.OldDefault&&(!hasAccent2||accent2==AccentTheme.Default2)){p.AccentColor=AccentTheme.Default;accent2=AccentTheme.Default2;hasAccent2=true;}
+    else if(hasAccent2&&accent2==AccentTheme.Default2&&p.AccentColor!=AccentTheme.Default)accent2=AccentTheme.AutoColor2(p.AccentColor);
+    p.AccentColorsMigrated=true;
+   }
+   p.Accent2Color=hasAccent2?accent2:AccentTheme.AutoColor2(p.AccentColor);
    p.AdaptiveSensitivity=p.AdaptiveSensitivity switch {1=>50,2=>100,3=>200,<10 or >200=>100,_=>p.AdaptiveSensitivity};
    p.CollapsedDevices??=new();
    if(!double.IsFinite(p.DesktopWindowWidth)||p.DesktopWindowWidth<Preferences.MinWindowWidth)p.DesktopWindowWidth=0;
@@ -147,16 +167,23 @@ public static class Storage {
    // Version 3: the default window is smaller; sizes saved by older versions would hide the new default.
    if(p.Version<3){p.DesktopWindowWidth=p.DesktopWindowHeight=0;p.Version=3;}
    return p;
+  }catch(Exception e)when(e is (IOException or UnauthorizedAccessException) and not (FileNotFoundException or DirectoryNotFoundException)){
+   LoadWarning="Settings file is in use or unreadable ("+e.Message+"). Nothing will be saved in this session; close other programs using it and restart.";SettingsUnreadable=true;
+   return new(){AccentColorsMigrated=true};
   }catch(Exception e){
    LoadWarning="Could not load settings: "+e.Message+". A fresh configuration is in use.";
    // Preserve the original before any automatic save.
    try{if(File.Exists(FilePath))File.Copy(FilePath,FilePath+".recovery-"+DateTime.UtcNow.ToString("yyyyMMddHHmmss"),true);}catch{}
-   return new();
+   return new(){AccentColorsMigrated=true};
   }
  }
  public static void Save(Preferences p){
+  if(SettingsUnreadable)throw new IOException("settings.json could not be read at start and is left untouched.");
   Directory.CreateDirectory(DirectoryPath);
-  var temp=FilePath+".tmp";File.WriteAllText(temp,JsonSerializer.Serialize(p,Json));
+  // Whatever this version writes already has both accent colors, so it never needs the one-shot migration.
+  p.AccentColorsMigrated=true;
+  var temp=FilePath+".tmp";
+  using(var file=new FileStream(temp,FileMode.Create,FileAccess.Write,FileShare.None)){file.Write(new System.Text.UTF8Encoding(false).GetBytes(JsonSerializer.Serialize(p,Json)));file.Flush(true);}
   File.Move(temp,FilePath,true);
   SaveDriverConfiguration(p);
  }
@@ -178,9 +205,22 @@ public static class Storage {
   }
   File.Move(temp,target,true);
  }
+ static readonly object logLock=new();
+ static string? lastLogText;static DateTime lastLogTime;static int logRepeats;
+ // Decides whether an error is written: the same text within 10 minutes of its last write is only counted. repeated = suppressed copies since the previous write.
+ internal static bool ShouldLog(string text,DateTime now,out int repeated){lock(logLock){repeated=0;if(text==lastLogText&&now-lastLogTime<TimeSpan.FromMinutes(10)){logRepeats++;return false;}repeated=logRepeats;logRepeats=0;lastLogText=text;lastLogTime=now;return true;}}
+ internal static void ResetLogState(){lock(logLock){lastLogText=null;lastLogTime=default;logRepeats=0;}}
  public static void Log(Exception e){
-  CrashDiagnostics.LogException("Handled error",e);
-  try{Directory.CreateDirectory(CrashDiagnostics.Folder);File.AppendAllText(Path.Combine(CrashDiagnostics.Folder,"app.log"),DateTime.UtcNow.ToString("O")+" "+e+"\n");}catch{}
+  try{
+   if(!ShouldLog(e.ToString(),DateTime.UtcNow,out int repeated))return;
+   CrashDiagnostics.LogException("Handled error",e);
+   lock(logLock){
+    Directory.CreateDirectory(CrashDiagnostics.Folder);var path=Path.Combine(CrashDiagnostics.Folder,"app.log");
+    // A locked or blocked .previous must not stop logging: append to the oversized file instead.
+    try{if(File.Exists(path)&&new FileInfo(path).Length>1024*1024)File.Move(path,path+".previous",true);}catch{}
+    File.AppendAllText(path,(repeated>0?"(previous error repeated "+repeated+" more times)\n":"")+DateTime.UtcNow.ToString("O")+" "+e+"\n");
+   }
+  }catch{}
  }
 }
 public sealed class DeviceRow:Observable {
@@ -216,8 +256,11 @@ public sealed class DeviceRow:Observable {
  public string ModeLabel=>MixedChannels?"Mixed modes":SeparateChannels?"Separate values":"Combined value";
  public string ChannelAction=>SeparateChannels?"Combine values":"Split values";
  public string SmoothingLabel=>ShowRotation?"POSITION · ms":"SMOOTHING · ms";
- public string PositionText {get=>positionDraft??Value(false);set{positionDraft=value;Apply(false,value);Notify();Notify(nameof(Validation));}}
- public string RotationText {get=>rotationDraft??Value(true);set{rotationDraft=value;Apply(true,value);Notify();Notify(nameof(Validation));}}
+ public string PositionText {get=>Shown(false,positionDraft);set{positionDraft=value;Apply(false,value);Notify();Notify(nameof(Validation));}}
+ public string RotationText {get=>Shown(true,rotationDraft);set{rotationDraft=value;Apply(true,value);Notify();Notify(nameof(Validation));}}
+ // A draft stays visible while it is invalid or still equals the row's value, so "2." is not rewritten to "2" while typing.
+ string Shown(bool rotation,string? draft){string canonical=Value(rotation);return draft!=null&&(!TryValue(draft,out double typed)||(double.TryParse(canonical,NumberStyles.Float,CultureInfo.InvariantCulture,out double current)&&current==typed))?draft:canonical;}
+ public void NormalizeText(){if(positionDraft!=null&&TryValue(positionDraft,out _))positionDraft=null;if(rotationDraft!=null&&TryValue(rotationDraft,out _))rotationDraft=null;Notify(nameof(PositionText));Notify(nameof(RotationText));Notify(nameof(Validation));}
  public string Validation=>(positionDraft==null||TryValue(positionDraft,out _))&&(rotationDraft==null||TryValue(rotationDraft,out _))?"":"Enter a finite number of 0 or greater.";
  public bool IsValid=>Validation.Length==0;
  public string Status {get=>status;set{if(status==value)return;status=value;Notify();}}
@@ -227,7 +270,7 @@ public sealed class DeviceRow:Observable {
  public void SetHighlight(bool on,DateTime now){if(on==highlightTarget)return;AdvanceHighlight(now);highlightTarget=on;fadeFrom=highlightAmount;fadeStart=now;Notify(nameof(IsHighlighted));}
  public void AdvanceHighlight(DateTime now){double t=Math.Clamp((now-fadeStart).TotalMilliseconds/(highlightTarget?50:120),0,1);double smooth=t*t*(3-2*t);double value=fadeFrom+((highlightTarget?1:0)-fadeFrom)*smooth;if(value==highlightAmount)return;highlightAmount=value;Notify(nameof(HighlightAmount));}
  public static bool TryValue(string s,out double value){bool ok=double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out value)||double.TryParse(s,NumberStyles.Float,CultureInfo.CurrentCulture,out value);return ok&&double.IsFinite(value)&&value>=0;}
- void Apply(bool rotation,string text){if(!TryValue(text,out double value))return;foreach(var d in EditTargets){if(d.SplitChannels!=true)d.PositionMs=d.RotationMs=value;else if(rotation)d.RotationMs=value;else d.PositionMs=value;}positionDraft=rotationDraft=null;RefreshValues();changed();}
+ void Apply(bool rotation,string text){if(!TryValue(text,out double value))return;foreach(var d in EditTargets){if(d.SplitChannels!=true)d.PositionMs=d.RotationMs=value;else if(rotation)d.RotationMs=value;else d.PositionMs=value;}if(rotation)positionDraft=null;else rotationDraft=null;RefreshValues();changed();}
  public void Adjust(bool rotation,double delta){var targets=EditTargets.ToArray();if(targets.Any(d=>!double.IsFinite(Math.Max(0,(rotation?d.RotationMs:d.PositionMs)+delta))))return;foreach(var d in targets){double value=Math.Max(0,(rotation?d.RotationMs:d.PositionMs)+delta);if(d.SplitChannels!=true)d.PositionMs=d.RotationMs=value;else if(rotation)d.RotationMs=value;else d.PositionMs=value;}positionDraft=rotationDraft=null;RefreshValues();changed();}
  string Value(bool rotation){var targets=EditTargets.ToArray();if(targets.Length==0)return "0";var values=targets.Select(d=>rotation?d.RotationMs:d.PositionMs).Distinct().ToArray();if(values.Length!=1||(!ShowRotation&&targets.Any(d=>d.PositionMs!=d.RotationMs)))return "Mixed";return values[0].ToString("G",CultureInfo.InvariantCulture);}
  public void RefreshValues(){foreach(var name in new[]{nameof(PositionText),nameof(RotationText),nameof(DelayLabel),nameof(Enabled),nameof(DisableAction),nameof(Identity),nameof(CanEdit),nameof(SeparateChannels),nameof(MixedChannels),nameof(ChannelColumns),nameof(ShowRotation),nameof(ModeLabel),nameof(ChannelAction),nameof(SmoothingLabel),nameof(Validation)})Notify(name);}

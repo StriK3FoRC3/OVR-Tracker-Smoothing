@@ -58,7 +58,10 @@ public static class Integration {
   }catch(Exception e)when(e is JsonException||e is InvalidOperationException||e is IOException){}
   return list;
  }
- static bool IsOurDriverFolder(string folder){
+ internal static bool IsOurDriverFolder(string folder,string? remembered=null){
+  // Exactly the folder this app registered earlier counts once it no longer exists (moved or renamed); a path shape alone never does.
+  // While the folder still exists its manifest decides, so a tampered settings.json cannot unregister another product's driver.
+  if(!string.IsNullOrWhiteSpace(remembered)&&!Directory.Exists(folder)&&string.Equals(Normalize(folder),Normalize(remembered),StringComparison.OrdinalIgnoreCase))return true;
   // Pre-"app" layout: the driver sat at <root>\driver (possibly already deleted by a rebuild).
   if(string.Equals(Normalize(folder),Normalize(Path.Combine(Storage.LauncherFolder,"driver")),StringComparison.OrdinalIgnoreCase))return true;
   try{using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(folder,"driver.vrdrivermanifest")));return doc.RootElement.TryGetProperty("name",out var n)&&n.GetString() is "OVR Tracker Smoothing" or "smoothtracking";}catch{return false;}
@@ -81,12 +84,12 @@ public static class Integration {
  public static bool DriverRegistered()=>!PlanDriver(ReadExternalDrivers(),DriverFolder,_=>false).Add;
  public sealed record RepairResult(bool DriverOk,bool ManifestOk,bool DriverListChanged);
  // Registers this folder's driver and app manifest. Throws nothing; failures are logged and leave state retryable.
- public static async Task<RepairResult> Repair(string? registeredManifest,bool autostart,Action<string> log){
+ public static async Task<RepairResult> Repair(string? registeredManifest,bool autostart,Action<string> log,string? registeredDriver=null){
   bool driverOk=false,manifestOk=false,changed=false;
   try{
    if(!File.Exists(DriverDll))log("Auto-install skipped: driver DLL missing at "+DriverDll);
    else{
-    var plan=PlanDriver(ReadExternalDrivers(),DriverFolder,IsOurDriverFolder);
+    var plan=PlanDriver(ReadExternalDrivers(),DriverFolder,p=>IsOurDriverFolder(p,registeredDriver));
     if(plan.Add){
      string exe=Path.Combine(SteamVrPath(),"bin","win64","vrpathreg.exe");
      foreach(var stale in plan.RemoveStale){log("Removing stale driver registration: "+stale);await RunVrPathReg(exe,"removedriver",stale);changed=true;}

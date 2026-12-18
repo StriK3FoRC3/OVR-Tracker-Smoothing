@@ -34,6 +34,10 @@ public partial class App:System.Windows.Application {
  }
  protected override async void OnStartup(StartupEventArgs e){
   base.OnStartup(e);
+  // OnExplicitShutdown: an unhandled startup error would otherwise leave an invisible process holding the single-instance mutex.
+  try{await StartApp(e);}catch(Exception ex){try{CrashDiagnostics.LogException("Startup failed",ex,true);System.Windows.MessageBox.Show(ex.Message,"OVR Tracker Smoothing");}finally{Shutdown(1);}}
+ }
+ async System.Threading.Tasks.Task StartApp(StartupEventArgs e){
   if(e.Args.Contains("--diagnostics-test")&&Environment.GetEnvironmentVariable("SMOOTHTRACKING_DIAGNOSTICS_TEST")=="1"){await CrashDiagnostics.RunProbeAsync(e.Args.Contains("--abrupt"));Shutdown(0);return;}
   if(e.Args.Contains("--export-icon")){try{int at=Array.IndexOf(e.Args,"--export-icon");ExportIcon(e.Args[at+1]);Shutdown(0);}catch(Exception ex){Storage.Log(ex);Shutdown(1);}return;}
   if(e.Args.Contains("--self-test")){try{await SelfTest.Run();Shutdown(0);}catch(Exception ex){System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"self-test-results.txt"),ex.ToString());Shutdown(1);}return;}
@@ -48,8 +52,8 @@ public partial class App:System.Windows.Application {
    try{if(Storage.Migrate(Storage.LegacyDirectory,Storage.DirectoryPath))CrashDiagnostics.Log("Migrated settings from "+Storage.LegacyDirectory);}catch(Exception ex){Storage.Log(ex);}
    firstStart=!System.IO.File.Exists(Storage.FilePath);
   }
-  if(e.Args.Contains("--refresh-app-registration")){try{var refresh=Storage.Load();if(!refresh.IntegrationDeclined)Integration.SetAutostart(refresh.StartWithSteamVr);Shutdown(0);}catch(Exception ex){Storage.Log(ex);Shutdown(1);}return;}
-  if(e.Args.Contains("--install")){try{await Integration.RegisterDriver(true);var p=Storage.Load();p.IntegrationInstalled=true;p.IntegrationDeclined=false;p.IntegrationSetupPending=false;Storage.Save(p);Integration.SetAutostart(p.StartWithSteamVr);Shutdown(0);}catch(Exception ex){Storage.Log(ex);System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"install-results.txt"),ex.ToString());Shutdown(1);}return;}
+  if(e.Args.Contains("--refresh-app-registration")){try{var refresh=Storage.Load();if(Storage.SettingsUnreadable)throw new System.IO.IOException(Storage.LoadWarning);if(!refresh.IntegrationDeclined)Integration.SetAutostart(refresh.StartWithSteamVr);Shutdown(0);}catch(Exception ex){Storage.Log(ex);Shutdown(1);}return;}
+  if(e.Args.Contains("--install")){try{string sid;using(var who=WindowsIdentity.GetCurrent())sid=who.User!.Value;using var guard=new Mutex(true,@"Local\SmoothTracking-UI-"+sid,out bool available);if(!available)throw new InvalidOperationException("Quit OVR Tracker Smoothing before running --install.");await Integration.RegisterDriver(true);var p=Storage.Load();p.RegisteredDriverFolder=Integration.DriverFolder;p.IntegrationInstalled=true;p.IntegrationDeclined=false;p.IntegrationSetupPending=false;Storage.Save(p);Integration.SetAutostart(p.StartWithSteamVr);Shutdown(0);}catch(Exception ex){Storage.Log(ex);System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"install-results.txt"),ex.ToString());Shutdown(1);}return;}
   if(e.Args.Contains("--dashboard-probe")){try{var test=new MainWindow();test.Initialize(true);using var dashboard=new SteamVrDashboard(test,"local.smoothtracking.dashboard.probe");System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"dashboard-probe.txt"),await dashboard.ProbeAsync());Shutdown(0);}catch(Exception ex){System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory,"dashboard-probe.txt"),ex.ToString());Shutdown(1);}return;}
   string id;using(var identity=WindowsIdentity.GetCurrent())id=identity.User!.Value;
   if(e.Args.Contains("--reset-current-profile")){
@@ -80,7 +84,7 @@ public partial class App:System.Windows.Application {
   tray=new Forms.NotifyIcon {Text="OVR Tracker Smoothing",Icon=Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!)??Drawing.SystemIcons.Application,Visible=true};
   AccentTheme.Changed+=UpdateTrayIcon;UpdateTrayIcon();
   var menu=new Forms.ContextMenuStrip{
-   BackColor=Drawing.Color.FromArgb(28,28,28),ForeColor=Drawing.Color.FromArgb(241,241,241),
+   BackColor=Drawing.Color.FromArgb(0x1A,0x1C,0x24),ForeColor=Drawing.Color.FromArgb(0xE8,0xEA,0xF2),
    ShowImageMargin=false,Padding=new Forms.Padding(5),
    Renderer=new Forms.ToolStripProfessionalRenderer(new TrayMenuColors()){RoundedEdges=false}
   };
@@ -101,7 +105,7 @@ public partial class App:System.Windows.Application {
   AddTrayItem("Quit Tracker Smoothing",Quit);
   tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,__)=>Dispatcher.Invoke(ShowWindow);
   window.Initialize(e.Args.Contains("--demo"));
-  if(!e.Args.Contains("--demo")){Dashboard=new SteamVrDashboard(window);Dashboard.StatusChanged+=window.SetDashboardStatus;Dashboard.ShutdownRequested+=()=>SteamVrClosed("SteamVR quit notification");Dashboard.Start();
+  if(!e.Args.Contains("--demo")){Dashboard=new SteamVrDashboard(window);Dashboard.StatusChanged+=window.SetDashboardStatus;Dashboard.VisibleChanged+=window.SetDashboardVisible;Dashboard.ShutdownRequested+=()=>SteamVrClosed("SteamVR quit notification");Dashboard.Start();
    steamVrMonitor=new(){Interval=TimeSpan.FromMilliseconds(500)};
    steamVrMonitor.Tick+=(_,__)=>{if(steamVrLifetime.Observe(SteamVrLifetime.IsRunning()))SteamVrClosed("SteamVR process exited");};
    steamVrLifetime.Observe(SteamVrLifetime.IsRunning());steamVrMonitor.Start();}
@@ -109,10 +113,10 @@ public partial class App:System.Windows.Application {
   if(!e.Args.Contains("--demo"))_=window.AutoInstall(firstStart);
  }
  sealed class TrayMenuColors:Forms.ProfessionalColorTable {
-  public override Drawing.Color ToolStripDropDownBackground=>Drawing.Color.FromArgb(28,28,28);
-  public override Drawing.Color MenuBorder=>Drawing.Color.FromArgb(64,64,64);
+  public override Drawing.Color ToolStripDropDownBackground=>Drawing.Color.FromArgb(0x1A,0x1C,0x24);
+  public override Drawing.Color MenuBorder=>Drawing.Color.FromArgb(0x42,0x3D,0x48);
   public override Drawing.Color MenuItemBorder=>MenuItemSelected;
-  public override Drawing.Color MenuItemSelected=>Drawing.Color.FromArgb(62,43,79);
+  public override Drawing.Color MenuItemSelected=>Drawing.Color.FromArgb(AccentTheme.AccentDim.R,AccentTheme.AccentDim.G,AccentTheme.AccentDim.B);
   public override Drawing.Color SeparatorDark=>MenuBorder;
   public override Drawing.Color SeparatorLight=>ToolStripDropDownBackground;
  }

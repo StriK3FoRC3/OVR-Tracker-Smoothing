@@ -13,7 +13,7 @@ Copy-Item driver/resources/settings/default.vrsettings build/app/driver/resource
 New-Item -ItemType Directory -Force build/app/licenses | Out-Null
 Copy-Item third_party/openvr/LICENSE build/app/licenses/OpenVR-LICENSE.txt
 Copy-Item third_party/minhook/LICENSE.txt build/app/licenses/MinHook-LICENSE.txt
-Copy-Item LICENSE build/app/LICENSE.txt
+Copy-Item LICENSE.txt build/app/LICENSE.txt
 Copy-Item README.md build/app/README.md
 if (-not $SkipTests) {
     ctest --test-dir build-native -C Release --output-on-failure

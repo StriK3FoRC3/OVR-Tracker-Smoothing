@@ -28,6 +28,9 @@ public sealed class SteamVrDashboard:IDisposable {
  string status="";
  string thumbnailAccent="";
  public event Action<string>? StatusChanged;
+ public event Action<bool>? VisibleChanged;
+ public bool IsVisible{get;private set;}
+ void SetVisible(bool value){if(IsVisible==value)return;IsVisible=value;VisibleChanged?.Invoke(value);}
  public event Action? ShutdownRequested;
  [UnmanagedFunctionPointer(CallingConvention.StdCall)]delegate void AcknowledgeQuitFn();
  public DashboardView View=>view;
@@ -68,11 +71,7 @@ public sealed class SteamVrDashboard:IDisposable {
  void Invalidate()=>dirty=true;
  void Status(string text){if(status==text)return;status=text;StatusChanged?.Invoke(text);}
  public void Start(){timer.Start();Tick(this,EventArgs.Empty);}
- static int ServerProcess(){
-  var processes=Process.GetProcessesByName("vrserver");int pid=0;
-  foreach(var p in processes){if(pid==0)pid=p.Id;p.Dispose();}
-  return pid;
- }
+ static int ServerProcess()=>SteamVrLifetime.ServerPid();
  void Connect(){
   table=SteamVrApi.AttachOverlay();attached=true;
   Check(Fn<Create>(67)(key,"OVR Tracker Smoothing",out main,out thumbnail),"Create dashboard");
@@ -106,7 +105,7 @@ public sealed class SteamVrDashboard:IDisposable {
     bool visible=Fn<Visible>(45)(main);
     if(visible&&dirty)Render();
     if(!visible&&wasVisible)view.CancelPointer();
-    wasVisible=visible;timer.Interval=TimeSpan.FromMilliseconds(visible?8:100);
+    wasVisible=visible;SetVisible(visible);timer.Interval=TimeSpan.FromMilliseconds(visible?8:100);
    }catch(Exception ex){
     Status("Dashboard unavailable: "+ex.Message);Storage.Log(ex);Disconnect();nextAttempt=DateTime.UtcNow.AddSeconds(5);
    }
@@ -178,7 +177,7 @@ public sealed class SteamVrDashboard:IDisposable {
   }finally{lock(SteamVrApi.Gate)Disconnect();}
  }
  void Disconnect(){
-  view.CancelPointer();
+  wasVisible=false;SetVisible(false);view.CancelPointer();
   if(table!=IntPtr.Zero){
    if(main!=0)Fn<HandleFn>(3)(main);
    if(thumbnail!=0)Fn<HandleFn>(3)(thumbnail);

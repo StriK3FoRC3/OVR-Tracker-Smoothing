@@ -8,7 +8,7 @@ namespace SmoothTracking;
 // README.md, package.py (zip name) and CMakeLists.txt (project VERSION).
 public static class AppVersion
 {
- public const string Main="V1.0.0";
+ public const string Main="V1.1.0";
  public const string Dev="";
  public static string Display=>Dev.Length==0?Main:Main+"-dev "+Dev;
 }

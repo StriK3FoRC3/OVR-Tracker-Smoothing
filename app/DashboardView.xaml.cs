@@ -19,7 +19,31 @@ public partial class DashboardView:UserControl,INotifyPropertyChanged {
  public event Action? Invalidated;
  public event PropertyChangedEventHandler? PropertyChanged;
  public static readonly DependencyProperty PointerOverProperty=DependencyProperty.RegisterAttached("PointerOver",typeof(bool),typeof(DashboardView),new PropertyMetadata(false));
- public static readonly DependencyProperty ButtonRadiusProperty=DependencyProperty.RegisterAttached("ButtonRadius",typeof(CornerRadius),typeof(DashboardView),new PropertyMetadata(new CornerRadius(9)));
+ public static readonly DependencyProperty ButtonRadiusProperty=DependencyProperty.RegisterAttached("ButtonRadius",typeof(CornerRadius),typeof(DashboardView),new PropertyMetadata(new CornerRadius(14)));
+ public static readonly DependencyProperty SelectedProperty=DependencyProperty.RegisterAttached("Selected",typeof(bool),typeof(DashboardView),new PropertyMetadata(false));
+ public static readonly DependencyProperty DestructiveProperty=DependencyProperty.RegisterAttached("Destructive",typeof(bool),typeof(DashboardView),new PropertyMetadata(false));
+ public static readonly DependencyProperty LitProperty=DependencyProperty.RegisterAttached("Lit",typeof(bool),typeof(DashboardView),new PropertyMetadata(false));
+ public static readonly DependencyProperty LitReachProperty=DependencyProperty.RegisterAttached("LitReach",typeof(double),typeof(DashboardView),new PropertyMetadata(18.0));
+ public static readonly DependencyProperty LitPeakProperty=DependencyProperty.RegisterAttached("LitPeak",typeof(double),typeof(DashboardView),new PropertyMetadata(.45));
+ public static readonly DependencyProperty IconProperty=DependencyProperty.RegisterAttached("Icon",typeof(Geometry),typeof(DashboardView),new PropertyMetadata(null));
+ public static readonly DependencyProperty IconBrushProperty=DependencyProperty.RegisterAttached("IconBrush",typeof(Brush),typeof(DashboardView),new PropertyMetadata(null));
+ public static readonly DependencyProperty HighlightProperty=DependencyProperty.RegisterAttached("Highlight",typeof(Brush),typeof(DashboardView),new PropertyMetadata(null));
+ public static bool GetSelected(DependencyObject o)=>(bool)o.GetValue(SelectedProperty);
+ public static void SetSelected(DependencyObject o,bool value)=>o.SetValue(SelectedProperty,value);
+ public static bool GetDestructive(DependencyObject o)=>(bool)o.GetValue(DestructiveProperty);
+ public static void SetDestructive(DependencyObject o,bool value)=>o.SetValue(DestructiveProperty,value);
+ public static bool GetLit(DependencyObject o)=>(bool)o.GetValue(LitProperty);
+ public static void SetLit(DependencyObject o,bool value)=>o.SetValue(LitProperty,value);
+ public static double GetLitReach(DependencyObject o)=>(double)o.GetValue(LitReachProperty);
+ public static void SetLitReach(DependencyObject o,double value)=>o.SetValue(LitReachProperty,value);
+ public static double GetLitPeak(DependencyObject o)=>(double)o.GetValue(LitPeakProperty);
+ public static void SetLitPeak(DependencyObject o,double value)=>o.SetValue(LitPeakProperty,value);
+ public static Geometry? GetIcon(DependencyObject o)=>(Geometry?)o.GetValue(IconProperty);
+ public static void SetIcon(DependencyObject o,Geometry? value)=>o.SetValue(IconProperty,value);
+ public static Brush? GetIconBrush(DependencyObject o)=>(Brush?)o.GetValue(IconBrushProperty);
+ public static void SetIconBrush(DependencyObject o,Brush? value)=>o.SetValue(IconBrushProperty,value);
+ public static Brush? GetHighlight(DependencyObject o)=>(Brush?)o.GetValue(HighlightProperty);
+ public static void SetHighlight(DependencyObject o,Brush? value)=>o.SetValue(HighlightProperty,value);
  public static CornerRadius GetButtonRadius(DependencyObject o)=>(CornerRadius)o.GetValue(ButtonRadiusProperty);
  public static void SetButtonRadius(DependencyObject o,CornerRadius value)=>o.SetValue(ButtonRadiusProperty,value);
  public static bool GetPointerOver(DependencyObject o)=>(bool)o.GetValue(PointerOverProperty);
@@ -28,14 +52,22 @@ public partial class DashboardView:UserControl,INotifyPropertyChanged {
  public bool HasDevice=>SelectedDevice?.CanEdit==true;
  public string ScopeHint=>SelectedDevice==null?"Connect devices in SteamVR.":SelectedDevice.IsCategory?"Changes apply to included devices. Disabled devices keep their own values.":SelectedDevice.Enabled?"Editing only this device.":"Smoothing is off for this device. Category edits exclude it.";
  public string StepLabel=>$"Button step: {Host.AdjustmentStep:G} ms · 0 disables smoothing";
- public DashboardView(MainWindow host){Host=host;InitializeComponent();DataContext=this;AccentPicker.SetColor(Host.AccentColor);AccentPicker.ColorChanged+=color=>Host.AccentColor=color;Host.PropertyChanged+=HostChanged;Host.Categories.CollectionChanged+=RowsChanged;Host.Devices.CollectionChanged+=RowsChanged;ObserveRows();Refresh();}
+ public DashboardView(MainWindow host){Host=host;InitializeComponent();DataContext=this;AccentPicker.SetColors(Host.AccentColor,Host.Accent2Color);AccentPicker.ColorChanged+=(index,color)=>{if(index==1)Host.Accent2Color=color;else Host.AccentColor=color;};Host.PropertyChanged+=HostChanged;Host.Categories.CollectionChanged+=RowsChanged;Host.Devices.CollectionChanged+=RowsChanged;ObserveRows();AccentTheme.Changed+=UpdateBackdrop;LitPattern.Bumped+=PatternBumped;UpdateBackdrop();Refresh();}
+ void PatternBumped()=>Invalidated?.Invoke();
+ // Backdrop glows: radial fills are costly in the software renderer, so they stay small and sit where the panels leave gaps.
+ static readonly string[] ThemeKeys={"Accent","AccentHover","AccentCursor","AccentBright","AccentSoft","AccentTile","AccentDim","Accent2","LitStart","LitEnd","LitTrack","LitText","LitGlow","AccentOnWord","LitBrush","AppLogo"};
+ ResourceDictionary? themeCopy;
+ // The VR copy is not inside a window, so the application never tells it that a theme brush was replaced. Its own copy of the theme brushes is swapped on every change, which makes WPF look up the DynamicResources again.
+ void SyncThemeResources(){var app=System.Windows.Application.Current;if(app==null)return;var next=new ResourceDictionary();foreach(var key in ThemeKeys)if(app.Resources[key] is {} value)next[key]=value;if(themeCopy==null)Resources.MergedDictionaries.Add(next);else Resources.MergedDictionaries[Resources.MergedDictionaries.IndexOf(themeCopy)]=next;themeCopy=next;}
+ void UpdateBackdrop(){SyncThemeResources();SetGlow(BackdropGlowAccent,AccentTheme.AccentLifted);SetGlow(BackdropGlowAccent2,AccentTheme.Accent2);Invalidated?.Invoke();}
+ static void SetGlow(System.Windows.Shapes.Shape glow,Color color){var brush=new RadialGradientBrush(Color.FromArgb(56,color.R,color.G,color.B),Color.FromArgb(0,color.R,color.G,color.B));brush.Freeze();glow.Fill=brush;}
  void HostChanged(object? sender,PropertyChangedEventArgs e)=>Refresh();
  void RowsChanged(object? sender,System.Collections.Specialized.NotifyCollectionChangedEventArgs e){ObserveRows();Refresh();}
  void ObserveRows(){foreach(var row in observed)row.PropertyChanged-=RowChanged;observed.Clear();observed.AddRange(Host.Categories.Concat(Host.Devices).Distinct());foreach(var row in observed)row.PropertyChanged+=RowChanged;}
  void RowChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName==nameof(DeviceRow.HighlightAmount)){Invalidated?.Invoke();return;}Refresh();}
  void Refresh(){
   foreach(var name in new[]{nameof(SelectedDevice),nameof(HasDevice),nameof(ScopeHint),nameof(StepLabel)})PropertyChanged?.Invoke(this,new(name));
-  AccentPicker.SetColor(Host.AccentColor);
+  AccentPicker.SetColors(Host.AccentColor,Host.Accent2Color);
   GlobalButton.Content=Host.Enabled?"Smoothing enabled":"Smoothing disabled";SetSelectedOutline(GlobalButton,Host.Enabled);
   RefreshNavigationOutlines();
   foreach(Button button in StepButtons.Children)
@@ -57,8 +89,8 @@ public partial class DashboardView:UserControl,INotifyPropertyChanged {
  static void SetToggleLabel(Button button,string label,bool isOn){
   if(button.Content is ToggleLabel existing&&existing.IsOn==isOn)return;
   var content=new ToggleLabel(label,isOn);
-  button.Content=content;
   System.Windows.Automation.AutomationProperties.SetName(button,$"{label}: {content.State}");
+  button.Content=content;
  }
  static Brush Brush(string color)=>(Brush)new BrushConverter().ConvertFromString(color)!;
  void SelectSidebar(object sender,RoutedEventArgs e){if(((Button)sender).DataContext is DeviceRow row)Host.SelectedRow=row;ShowPage("devices");}
@@ -66,6 +98,7 @@ public partial class DashboardView:UserControl,INotifyPropertyChanged {
  void ToggleIndividualDevice(object sender,RoutedEventArgs e){if(SelectedDevice is {IsCategory:false} row)row.Enabled=!row.Enabled;}
  void ToggleChannels(object sender,RoutedEventArgs e){if(SelectedDevice!=null)SelectedDevice.SeparateChannels=!SelectedDevice.SeparateChannels;}
  void ToggleGlobal(object sender,RoutedEventArgs e)=>Host.Enabled=!Host.Enabled;
+ void NormalizeText(object sender,System.Windows.Input.KeyboardFocusChangedEventArgs e)=>SelectedDevice?.NormalizeText();
  void PositionDown(object sender,RoutedEventArgs e)=>SelectedDevice?.Adjust(false,-Host.AdjustmentStep);
  void PositionUp(object sender,RoutedEventArgs e)=>SelectedDevice?.Adjust(false,Host.AdjustmentStep);
  void RotationDown(object sender,RoutedEventArgs e)=>SelectedDevice?.Adjust(true,-Host.AdjustmentStep);
@@ -81,13 +114,14 @@ public partial class DashboardView:UserControl,INotifyPropertyChanged {
  static void SetSelectedOutline(Button button,bool selected){
   button.BorderBrush=selected?AccentTheme.Brush:Brushes.Transparent;
   button.BorderThickness=new Thickness(selected?2:0);
+  SetSelected(button,selected);
  }
  void RefreshNavigationOutlines(){
   SetSelectedOutline(DevicesTab,ControlsPage.Visibility==Visibility.Visible);
   SetSelectedOutline(ProfilesTab,ProfilesPage.Visibility==Visibility.Visible);
   SetSelectedOutline(SettingsTab,SettingsPage.Visibility==Visibility.Visible);
  }
- void ShowPage(string page){AccentPicker.CancelPointer();AccentPickerPanel.Visibility=Visibility.Collapsed;AccentPickerButton.Content="Change accent color";ControlsPage.Visibility=page=="devices"?Visibility.Visible:Visibility.Collapsed;SettingsPage.Visibility=page=="settings"?Visibility.Visible:Visibility.Collapsed;ProfilesPage.Visibility=page=="profiles"?Visibility.Visible:Visibility.Collapsed;RefreshNavigationOutlines();Invalidated?.Invoke();}
+ void ShowPage(string page){AccentPicker.CancelPointer();AccentPickerPanel.Visibility=Visibility.Collapsed;AccentPickerButton.Content="Change accent color";ControlsPage.Visibility=page=="devices"?Visibility.Visible:Visibility.Collapsed;SettingsPage.Visibility=page=="settings"?Visibility.Visible:Visibility.Collapsed;ProfilesPage.Visibility=page=="profiles"?Visibility.Visible:Visibility.Collapsed;bool wide=page=="settings";SidebarHost.Visibility=wide?Visibility.Collapsed:Visibility.Visible;Grid.SetColumn(ContentCard,wide?0:2);Grid.SetColumnSpan(ContentCard,wide?3:1);RefreshNavigationOutlines();Invalidated?.Invoke();}
  void ShowControls(object s,RoutedEventArgs e)=>ShowPage("devices");
  void ShowSettings(object s,RoutedEventArgs e)=>ShowPage("settings");
  void ShowProfiles(object s,RoutedEventArgs e)=>ShowPage("profiles");
@@ -132,5 +166,13 @@ public partial class DashboardView:UserControl,INotifyPropertyChanged {
  }
  public void Scroll(float delta){if(DeleteConfirmation.Visibility==Visibility.Visible||!float.IsFinite(delta))return;if(SettingsPage.Visibility!=Visibility.Visible)SidebarScroll.ScrollToVerticalOffset(SidebarScroll.VerticalOffset-delta*90);Invalidated?.Invoke();}
  public void CancelPointer(){AccentPicker.CancelPointer();pressed=null;if(hover!=null)SetPointerOver(hover,false);hover=null;RayCursor.Visibility=Visibility.Collapsed;Invalidated?.Invoke();}
- public void Dispose(){if(disposed)return;disposed=true;Host.PropertyChanged-=HostChanged;Host.Categories.CollectionChanged-=RowsChanged;Host.Devices.CollectionChanged-=RowsChanged;foreach(var row in observed)row.PropertyChanged-=RowChanged;observed.Clear();}
+ public void Dispose(){if(disposed)return;disposed=true;AccentTheme.Changed-=UpdateBackdrop;LitPattern.Bumped-=PatternBumped;Host.PropertyChanged-=HostChanged;Host.Categories.CollectionChanged-=RowsChanged;Host.Devices.CollectionChanged-=RowsChanged;foreach(var row in observed)row.PropertyChanged-=RowChanged;observed.Clear();}
+}
+public sealed class RadiusConverter:System.Windows.Data.IValueConverter {
+ public object Convert(object value,Type targetType,object parameter,CultureInfo culture){
+  double grow=parameter==null?0:double.Parse((string)parameter,CultureInfo.InvariantCulture);
+  double radius=Math.Max(0,((CornerRadius)value).TopLeft+grow);
+  return targetType==typeof(CornerRadius)?new CornerRadius(radius):radius;
+ }
+ public object ConvertBack(object value,Type targetType,object parameter,CultureInfo culture)=>throw new NotSupportedException();
 }
